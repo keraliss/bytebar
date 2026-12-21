@@ -33,6 +33,7 @@ typealias AppEntry = (key: String, value: Usage)
 
 struct UsageView: View {
     @ObservedObject var store: Store
+    @ObservedObject var updater: Updater
     @Namespace private var ns
     /// Bars and the ring grow from zero each time the popover opens.
     @StateObject private var grown = Flag(true)
@@ -81,6 +82,8 @@ struct UsageView: View {
                     AppList(apps: apps, paths: store.file.appPaths, total: rx + tx, grown: grown.on)
                 }
             }
+
+            UpdateBar(updater: updater)
 
             HStack {
                 Label("Tracking since \(store.file.sessionStart.formatted(date: .omitted, time: .shortened))",
@@ -546,4 +549,58 @@ func splitBytes(_ b: UInt64) -> (String, String) {
     let s = formatBytes(b)
     guard let i = s.lastIndex(of: " ") else { return (s, "") }
     return (String(s[..<i]), String(s[s.index(after: i)...]))
+}
+
+// MARK: - Updates
+
+struct UpdateBar: View {
+    @ObservedObject var updater: Updater
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch updater.phase {
+            case .available(let rel):
+                Image(systemName: "arrow.down.circle.fill").foregroundStyle(Theme.down)
+                Text("Version \(rel.version) is available").font(.system(size: 11, weight: .semibold))
+                Spacer()
+                pill("Update") { Task { await updater.install(rel) } }
+            case .installing(let msg):
+                ProgressView().controlSize(.small)
+                Text(msg).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+                Spacer()
+            case .failed(let msg):
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(hex: 0xFBBF24))
+                Text(msg).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(2).help(msg)
+                Spacer()
+                pill("Releases") { NSWorkspace.shared.open(Updater.releasesPage) }
+            default:
+                Text("v\(updater.version)").font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.45))
+                Toggle("Auto-update", isOn: $updater.autoInstall)
+                    .toggleStyle(.checkbox).controlSize(.small)
+                    .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                Spacer()
+                if updater.phase == .checking {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    pill(updater.phase == .upToDate ? "Up to date" : "Check for updates") {
+                        Task { await updater.check(userInitiated: true) }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .animation(.easeOut(duration: 0.2), value: updater.phase)
+    }
+
+    private func pill(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 10.5, weight: .semibold))
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Capsule().fill(.white.opacity(0.08)))
+                .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+        }
+        .buttonStyle(.plain)
+    }
 }

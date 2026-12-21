@@ -14,7 +14,7 @@ struct BytebarApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            UsageView(store: delegate.store)
+            UsageView(store: delegate.store, updater: delegate.updater)
         } label: {
             Image(systemName: "arrow.up.arrow.down.circle")
         }
@@ -25,6 +25,7 @@ struct BytebarApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = Store()
+    let updater = Updater()
     private var sampler: Sampler?
     private var saveTimer: Timer?
     private var termSource: DispatchSourceSignal?
@@ -44,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         term.setEventHandler { NSApp.terminate(nil) }
         term.resume()
         termSource = term
+        updater.start()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [store] _ in
             Task { @MainActor in store.save() }
         }
