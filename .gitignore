@@ -1,2 +1,4 @@
 .build/
 Bytebar.app/
+dist/
+.DS_Store

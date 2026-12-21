@@ -1,30 +1,12 @@
 # Bytebar
 
-A macOS menu-bar app that shows how much internet data each app has sent and received, for the
-current session, today and this month. Every app is ranked with a usage bar, with the download
-and upload split and a live speed graph. Hover an app to see its own download and upload.
+**Where did all your data go? Bytebar shows exactly which app used it.**
 
-Bytebar never blocks or slows anything. It only reads the kernel's per-process byte counters
-through `/usr/bin/nettop`, so nothing sits in the network path: no proxy, no VPN, no firewall,
-no kernel extension.
+Bytebar lives in your Mac's menu bar and shows how much internet data each app has used, for the
+current session, today and this month. Every app is ranked, with its download and upload split
+and a live speed graph.
 
-## Install
-
-Download the latest build from [Releases](https://github.com/keraliss/bytebar/releases), unzip it,
-and move `Bytebar.app` to `/Applications`. Needs macOS 14 or later.
-
-Bytebar is not signed with an Apple Developer ID and is not notarized, so macOS Gatekeeper will
-refuse to open it the first time. To allow it:
-
-1. Right-click (or Control-click) `Bytebar.app` and choose **Open**, then confirm **Open** in the
-   dialog. Or:
-2. Try to open it once, then go to **System Settings -> Privacy & Security**, scroll to the
-   message that Bytebar was blocked, and click **Open Anyway**.
-
-You only need to do this once. After that it launches normally. To start it at login, add it
-under **System Settings -> General -> Login Items**.
-
-If you would rather not run an unsigned binary, build it from source instead; see below.
+It only watches. It never blocks, slows or reroutes anything. It is not a VPN, proxy or firewall.
 
 <p align="center">
   <img src="screenshots/today.png" alt="Bytebar showing today's usage" width="360">
@@ -32,49 +14,120 @@ If you would rather not run an unsigned binary, build it from source instead; se
   <img src="screenshots/month.png" alt="Bytebar showing this month's usage" width="360">
 </p>
 
-## Build and run
+## Install
 
-Needs macOS 14 or later and the Xcode Command Line Tools (`xcode-select --install`). Full Xcode
-is not required.
+Works on macOS 14 (Sonoma) or later, on Apple silicon and Intel Macs. Free and open source.
+
+1. Download `Bytebar-<version>.zip` from the
+   [latest release](https://github.com/keraliss/bytebar/releases/latest).
+2. Unzip it and drag `Bytebar.app` into your **Applications** folder.
+3. Open it. macOS will block it the first time, because Bytebar is not signed with an Apple
+   Developer ID or notarized by Apple (that needs a paid developer account). To allow it:
+   - Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to
+     the Bytebar message, then confirm.
+   - On macOS 14 you can instead right-click (or Control-click) `Bytebar.app`, choose **Open**,
+     and confirm. macOS 15 and later no longer allow this, so use **Open Anyway** there.
+   - Or run this once in Terminal:
+     ```sh
+     xattr -dr com.apple.quarantine /Applications/Bytebar.app
+     ```
+
+You only have to do this once. Updates open without asking.
+
+Rather not run an unsigned app? [Build it from source](#build-from-source) instead.
+
+## Using it
+
+Click the **⇅** icon in the menu bar.
+
+- Switch between **Session** (since Bytebar started), **Today** and **Month** at the top.
+- The ring shows your top apps. Below it are your total download and upload and the live speed.
+- Every app that used the internet is listed with its share. Hover over an app to see its own
+  download and upload.
+
+Bytebar only counts while it is running. To keep it running, add it under
+**System Settings → General → Login Items** so it starts when you log in.
+
+## Updates
+
+Bytebar checks for a new version when it starts and every 6 hours. If there is one, it downloads
+it, checks the download is complete and intact, replaces itself and restarts. Your history is
+kept.
+
+At the bottom of the Bytebar window:
+- **Auto-update**: on by default. Turn it off and you get an **Update** button instead.
+- **Check for updates**: checks right away.
+
+Updates need Bytebar to be in your Applications folder.
+
+## Privacy
+
+- Your usage history stays on your Mac, in `~/Library/Application Support/Bytebar/usage.json`.
+- No account, no analytics, no tracking.
+- The only thing Bytebar fetches from the internet is the update check, a small file on this
+  project's GitHub releases page, plus the new version when there is one.
+- It sees how many bytes each app sent and received, never what was in them: no websites, no
+  content.
+
+## Questions
+
+**Will it slow down my internet or my Mac?** No. Bytebar is not in the path of your traffic. Every
+2 seconds it reads the byte counts macOS already keeps for each app, using Apple's built-in
+`nettop` tool.
+
+**How accurate is it?** It matches what macOS itself reports for each app. Numbers run a little
+above the size of the files you download, because they include the extra data every connection
+needs. A 100 MiB download (104,857,600 bytes) was counted as 105,150,927 bytes.
+
+**Why are helper apps grouped together?** Background processes that belong to an app count toward
+that app. Chrome's helpers count as Google Chrome, and Safari's web-loading process counts as
+Safari. Command-line tools such as `curl`, `git` or `node` show up under their own name.
+
+**Does it count traffic inside my Mac?** No. Apps talking to each other on your own Mac (for
+example a local development server) are left out. Traffic to other devices, including ones on
+your home network, is counted.
+
+**Does it record while it's closed?** No. Anything used while Bytebar was not running is not
+counted.
+
+## Uninstall
+
+Quit Bytebar from its window, then delete `Bytebar.app` from Applications. To remove your history
+too, delete the folder `~/Library/Application Support/Bytebar`.
+
+## Build from source
+
+Needs macOS 14 or later and the Xcode Command Line Tools (`xcode-select --install`). Full Xcode is
+not required.
 
 ```sh
+git clone https://github.com/keraliss/bytebar.git
+cd bytebar
 ./build.sh install
 ```
 
-This builds the app, copies it to `/Applications` (so it shows up in Launchpad and Spotlight) and
-starts it. `./build.sh` alone only builds `Bytebar.app` in this folder. A locally built copy is
-not quarantined, so Gatekeeper does not block it.
-
-The UI is in `Sources/Bytebar/Views.swift`. The Command Line Tools ship without SwiftUI's
-macro plugin, so `@State` does not compile; view state uses small `ObservableObject`s instead.
-
-The app icon is drawn by `scripts/make-icon.swift`; rerun `swift scripts/make-icon.swift` after
-editing it to regenerate `Resources/AppIcon.icns`.
+This builds the app, copies it to `/Applications` and starts it. `./build.sh` alone only builds
+`Bytebar.app` in the project folder. A copy you build yourself is not blocked by macOS, because it was
+not downloaded.
 
 Print the stored totals in a terminal:
 
 ```sh
-Bytebar.app/Contents/MacOS/Bytebar --report
+/Applications/Bytebar.app/Contents/MacOS/Bytebar --report
 ```
 
-## How it works
+Notes for contributors:
 
-- Runs `nettop -P -L 0 -d -x -n -t external -s 2 -J bytes_in,bytes_out` on a pseudo-terminal
-  (nettop buffers its output when writing to a pipe) and adds up the per-process deltas it prints
-  every 2 seconds. Loopback traffic is excluded, so only traffic on real network interfaces counts.
-- Processes inside an `.app` bundle count toward that app (Chrome's helpers count as Google
-  Chrome). XPC services such as WebKit's networking process count toward the app that launched
-  them (Safari). Command-line tools (`curl`, `node`, `git`) keep their own name.
-- Totals are saved every 10 seconds and on quit to
-  `~/Library/Application Support/Bytebar/usage.json`, one entry per day per app. "Session"
-  starts when the app launches.
-
-## Accuracy
-
-Counts include TCP/TLS overhead, so they run slightly above the file size. A 100 MiB download
-(104,857,600 bytes) with `curl` was recorded as 105,150,927 bytes, the same figure nettop reports
-for that process, even though curl had exited before the next sample. Nothing is recorded while
-the app is not running.
+- Bytebar runs `nettop -P -L 0 -d -x -n -t external -s 2 -J bytes_in,bytes_out` on a
+  pseudo-terminal (nettop buffers its output when writing to a pipe) and adds up the per-process
+  deltas. Code is in `Sources/Bytebar/`; the UI is in `Views.swift`.
+- The Command Line Tools ship without SwiftUI's macro plugin, so `@State` does not compile; view
+  state uses small `ObservableObject`s instead.
+- The app icon is drawn by `scripts/make-icon.swift`. Rerun `swift scripts/make-icon.swift` after
+  editing it.
+- Every push to `main` builds the app on GitHub Actions and publishes a release. The version is
+  the major.minor in `VERSION` plus the commit count (`0.2.14` is the 14th commit).
+  `./build.sh dist` builds the release files locally.
 
 ## License
 
