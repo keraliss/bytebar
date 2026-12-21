@@ -1,17 +1,30 @@
 # Bytebar
 
-**My Mac used 619 GB this month. Bytebar shows exactly which app did it.**
-
 A macOS menu-bar app that shows how much internet data each app has sent and received, for the
-current session, today and this month. Every app ranked, download and upload split, a live speed
-graph. It never blocks or slows anything: it only reads the kernel's per-process byte counters
-through `/usr/bin/nettop`, so nothing sits in your network path. No proxy, no VPN, no firewall.
-Just the truth about your data.
+current session, today and this month. Every app is ranked with a usage bar, with the download
+and upload split and a live speed graph. Hover an app to see its own download and upload.
 
-## Download
+Bytebar never blocks or slows anything. It only reads the kernel's per-process byte counters
+through `/usr/bin/nettop`, so nothing sits in the network path: no proxy, no VPN, no firewall,
+no kernel extension.
 
-Grab the latest build from [Releases](https://github.com/keraliss/bytebar/releases), unzip, and
-move Bytebar to Applications. Needs macOS 14 or later. Prefer building it yourself? See below.
+## Install
+
+Download the latest build from [Releases](https://github.com/keraliss/bytebar/releases), unzip it,
+and move `Bytebar.app` to `/Applications`. Needs macOS 14 or later.
+
+Bytebar is not signed with an Apple Developer ID and is not notarized, so macOS Gatekeeper will
+refuse to open it the first time. To allow it:
+
+1. Right-click (or Control-click) `Bytebar.app` and choose **Open**, then confirm **Open** in the
+   dialog. Or:
+2. Try to open it once, then go to **System Settings -> Privacy & Security**, scroll to the
+   message that Bytebar was blocked, and click **Open Anyway**.
+
+You only need to do this once. After that it launches normally. To start it at login, add it
+under **System Settings -> General -> Login Items**.
+
+If you would rather not run an unsigned binary, build it from source instead; see below.
 
 <p align="center">
   <img src="screenshots/today.png" alt="Bytebar showing today's usage" width="360">
@@ -29,12 +42,8 @@ is not required.
 ```
 
 This builds the app, copies it to `/Applications` (so it shows up in Launchpad and Spotlight) and
-starts it. `./build.sh` alone only builds `Bytebar.app` in this folder. To start it at login,
-add it under System Settings → General → Login Items.
-
-The menu bar shows a small ⇅ icon. Click it for Session / Today / Month totals: a ring of the top
-apps, the download and upload split, a live speed graph, and every app with a usage bar. Hover an
-app to see its own download and upload.
+starts it. `./build.sh` alone only builds `Bytebar.app` in this folder. A locally built copy is
+not quarantined, so Gatekeeper does not block it.
 
 The UI is in `Sources/Bytebar/Views.swift`. The Command Line Tools ship without SwiftUI's
 macro plugin, so `@State` does not compile; view state uses small `ObservableObject`s instead.
