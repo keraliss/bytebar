@@ -1,8 +1,17 @@
 # Bytebar
 
+**My Mac used 619 GB this month. Bytebar shows exactly which app did it.**
+
 A macOS menu-bar app that shows how much internet data each app has sent and received, for the
-current session, today and this month. It never blocks or slows anything: it only reads the
-kernel's per-process byte counters through `/usr/bin/nettop`, so nothing sits in the network path.
+current session, today and this month. Every app ranked, download and upload split, a live speed
+graph. It never blocks or slows anything: it only reads the kernel's per-process byte counters
+through `/usr/bin/nettop`, so nothing sits in your network path. No proxy, no VPN, no firewall.
+Just the truth about your data.
+
+## Download
+
+Grab the latest build from [Releases](https://github.com/keraliss/bytebar/releases), unzip, and
+move Bytebar to Applications. Needs macOS 14 or later. Prefer building it yourself? See below.
 
 <p align="center">
   <img src="screenshots/today.png" alt="Bytebar showing today's usage" width="360">
@@ -57,3 +66,7 @@ Counts include TCP/TLS overhead, so they run slightly above the file size. A 100
 (104,857,600 bytes) with `curl` was recorded as 105,150,927 bytes, the same figure nettop reports
 for that process, even though curl had exited before the next sample. Nothing is recorded while
 the app is not running.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
