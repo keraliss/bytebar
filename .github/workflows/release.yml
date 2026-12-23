@@ -1,0 +1,39 @@
+name: Release
+
+# Every push to main builds a universal Bytebar.app and publishes it as a GitHub release.
+# Installed copies find it through releases/latest/download/latest.json and update themselves.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['README.md', 'screenshots/**', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the build number is the commit count
+
+      - name: Build
+        id: build
+        run: UNIVERSAL=1 ./build.sh dist
+
+      - name: Check the binary is universal
+        run: lipo -archs Bytebar.app/Contents/MacOS/Bytebar | grep -q 'x86_64 arm64\|arm64 x86_64'
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/*.zip dist/latest.json \
+            --target "$GITHUB_SHA" --title "Bytebar $VERSION" --generate-notes --latest
