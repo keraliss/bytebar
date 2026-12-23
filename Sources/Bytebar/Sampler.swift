@@ -12,82 +12,159 @@ struct Delta {
 /// Streams `nettop` in delta mode. nettop only reads kernel socket counters, so nothing sits in the
 /// network path. It block-buffers when stdout is a pipe, so it runs on a pty to get each sample live.
 final class Sampler {
-    private let interval: Int
+    private let onPause: (String) -> Void
     private let onDeltas: ([Delta]) -> Void
     private var process: Process?
-    // Kept alive here: a deallocated FileHandle closes the pty and nettop exits.
-    private var reader: FileHandle?
-    private var pending = ""
+    private var control: FileHandle?
+    private var reader: DispatchSourceRead?
+    private var deadline: DispatchSourceTimer?
+    private var running = false
+    private var generation = 0
+    private var failedAt: ContinuousClock.Instant?
+    private var pending: [UInt8] = []
     // The first sample nettop prints is cumulative since each process started, not a delta.
     private var headersSeen = 0
     private var batch: [Delta] = []
     private var names: [String: (String, String?)] = [:]
-    private let queue = DispatchQueue(label: "sampler")
+    private let queue = DispatchQueue(label: "sampler", qos: .utility)
 
-    init(interval: Int = 2, onDeltas: @escaping ([Delta]) -> Void) {
-        self.interval = interval
+    init(onPause: @escaping (String) -> Void = { _ in }, onDeltas: @escaping ([Delta]) -> Void) {
+        self.onPause = onPause
         self.onDeltas = onDeltas
     }
 
-    func start() { queue.async { self.launch() } }
+    func start() {
+        queue.async {
+            guard !self.running else { return }
+            self.running = true
+            self.launch()
+        }
+    }
 
     func stop() {
         queue.sync {
-            process?.terminationHandler = nil
-            process?.terminate()
-            process = nil
-            reader?.readabilityHandler = nil
-            reader = nil
+            running = false
+            generation += 1
+            shutdown()
+        }
+    }
+
+    private func shutdown() {
+        deadline?.cancel()
+        deadline = nil
+        // Keep the PTY open until the guard has terminated and reaped nettop.
+        try? control?.close()
+        control = nil
+        process?.waitUntilExit()
+        process = nil
+        reader?.cancel()
+        reader = nil
+    }
+
+    private func failed(_ reason: String, retry: Bool) {
+        shutdown()
+        generation += 1
+        let recentFailure = failedAt.map { $0.duration(to: .now) <= .seconds(300) } ?? false
+        if retry && !recentFailure {
+            failedAt = .now
+            let token = generation
+            queue.asyncAfter(deadline: .now() + 10) {
+                if self.running && self.generation == token { self.launch() }
+            }
+        } else {
+            running = false
+            onPause(reason)
         }
     }
 
     private func launch() {
         var m: Int32 = 0, s: Int32 = 0
-        guard openpty(&m, &s, nil, nil, nil) == 0 else { return }
-        pending = ""
+        guard openpty(&m, &s, nil, nil, nil) == 0 else {
+            failed("Cannot open sampler terminal", retry: true)
+            return
+        }
+        let slave = FileHandle(fileDescriptor: s, closeOnDealloc: true)
+        defer { try? slave.close() }
+        guard fcntl(m, F_SETFD, FD_CLOEXEC) == 0, fcntl(m, F_SETFL, O_NONBLOCK) == 0 else {
+            close(m)
+            failed("Cannot configure sampler", retry: true)
+            return
+        }
+        pending.removeAll()
         headersSeen = 0
         batch = []
-
+        names.removeAll()
+        generation += 1
+        let token = generation
+        let pipe = Pipe()
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/nettop")
-        p.arguments = ["-P", "-L", "0", "-d", "-x", "-n", "-t", "external",
-                       "-s", String(interval), "-J", "bytes_in,bytes_out"]
-        let slave = FileHandle(fileDescriptor: s, closeOnDealloc: true)
+        p.executableURL = Bundle.main.executableURL
+        p.arguments = [SamplerGuard.mode]
+        p.standardInput = pipe
         p.standardOutput = slave
-        p.standardInput = slave
         p.standardError = FileHandle.nullDevice
-        p.terminationHandler = { [weak self] _ in
+        p.terminationHandler = { [weak self] finished in
             guard let self else { return }
-            self.queue.asyncAfter(deadline: .now() + 5) {
-                if self.process != nil { self.launch() }
+            self.queue.async {
+                guard self.process === finished else { return }
+                if finished.terminationReason != .exit {
+                    self.failed("Sampler supervisor stopped", retry: false)
+                } else if finished.terminationStatus == SamplerGuard.overBudget {
+                    self.failed("High sampler CPU", retry: false)
+                } else if finished.terminationStatus == SamplerGuard.unmonitored {
+                    self.failed("Cannot monitor sampler CPU", retry: false)
+                } else {
+                    self.failed("Sampler exited", retry: true)
+                }
             }
         }
-        do { try p.run() } catch { close(m); return }
-        try? slave.close()
-        process = p
-
-        let reader = FileHandle(fileDescriptor: m, closeOnDealloc: true)
-        self.reader = reader
-        reader.readabilityHandler = { [weak self] h in
-            let data = h.availableData
-            guard let self else { return }
-            if data.isEmpty { h.readabilityHandler = nil; return }
-            self.queue.async { self.consume(data) }
+        do { try p.run() } catch {
+            close(m)
+            failed("Cannot launch sampler", retry: true)
+            return
         }
+        process = p
+        control = pipe.fileHandleForWriting
+        let fd = m
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setCancelHandler { close(fd) }
+        source.setEventHandler { [weak self, weak p] in
+            guard let self, let p, self.process === p else { return }
+            var bytes = [UInt8](repeating: 0, count: 32768)
+            let n = read(fd, &bytes, bytes.count)
+            if n > 0 {
+                self.consume(Data(bytes.prefix(n)))
+            } else if n == 0 || (errno != EAGAIN && errno != EINTR) {
+                self.reader?.cancel()
+            }
+        }
+        reader = source
+        source.resume()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.setEventHandler { [weak self] in
+            guard let self, self.generation == token else { return }
+            self.failed("No sampler output", retry: true)
+        }
+        deadline = timer
+        timer.schedule(deadline: .now() + 20)
+        timer.resume()
     }
 
-    private func consume(_ data: Data) {
-        // A pty ends lines with \r\n, which Swift treats as one Character that never equals "\n".
-        pending += String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\r", with: "")
-        while let nl = pending.firstIndex(of: "\n") {
-            let line = pending[..<nl].trimmingCharacters(in: .whitespacesAndNewlines)
-            pending.removeSubrange(...nl)
-            if line.hasPrefix(",") {
-                // A header ends the previous sample. Report it even when empty so an idle
-                // network reads as zero rather than keeping the last rate.
+    func consume(_ data: Data) {
+        // Split once on LF before decoding so fragmented UTF-8 and CRLF survive pipe reads.
+        pending.append(contentsOf: data)
+        var start = 0
+        defer { pending.removeFirst(start) }
+        for end in pending.indices where pending[end] == 10 {
+            var line = pending[start..<end]
+            start = end + 1
+            while line.last == 13 || line.last == 32 || line.last == 9 { line.removeLast() }
+            while line.first == 32 || line.first == 9 { line.removeFirst() }
+            if line.first == 44 {
                 if headersSeen >= 2 { onDeltas(batch) }
                 batch = []
                 headersSeen += 1
+                deadline?.schedule(deadline: .now() + 20)
                 continue
             }
             guard headersSeen >= 2, let d = parse(line) else { continue }
@@ -95,13 +172,16 @@ final class Sampler {
         }
     }
 
-    private func parse(_ line: String) -> Delta? {
-        // "<name>.<pid>,<bytes_in>,<bytes_out>," — parse from the right in case a name has commas.
-        var f = line.split(separator: ",", omittingEmptySubsequences: false)
-        if f.last == "" { f.removeLast() }
-        guard f.count >= 3, let tx = UInt64(f[f.count - 1]), let rx = UInt64(f[f.count - 2]),
+    private func parse(_ row: ArraySlice<UInt8>) -> Delta? {
+        // Skip idle processes before allocating strings. Names can contain commas.
+        let line = row.last == 44 ? row.dropLast() : row
+        guard !line.suffix(4).elementsEqual(",0,0".utf8),
+              let outComma = line.lastIndex(of: 44),
+              let inComma = line[..<outComma].lastIndex(of: 44),
+              let tx = UInt64(String(decoding: line[(outComma + 1)...], as: UTF8.self)),
+              let rx = UInt64(String(decoding: line[(inComma + 1)..<outComma], as: UTF8.self)),
               rx > 0 || tx > 0 else { return nil }
-        let key = f[..<(f.count - 2)].joined(separator: ",")
+        let key = String(decoding: line[..<inComma], as: UTF8.self)
         let (app, path) = resolve(key)
         return Delta(app: app, appPath: path, rx: rx, tx: tx)
     }
@@ -126,6 +206,7 @@ final class Sampler {
                 result = ((path as NSString).lastPathComponent, nil)
             }
         }
+        if names.count >= 2048 { names.removeAll(keepingCapacity: true) }
         names[key] = result
         return result
     }

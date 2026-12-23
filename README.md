@@ -38,7 +38,10 @@ Rather not run an unsigned app? [Build it from source](#build-from-source) inste
 
 ## Using it
 
-Click the **⇅** icon in the menu bar.
+Click the **⇅** icon in the menu bar. **Quit Bytebar** is in the top row (⌘Q with the panel open).
+
+If the sampler uses too much CPU or cannot be monitored, tracking pauses. Quit and reopen
+Bytebar to try again. Time spent paused is missing from the totals.
 
 - Switch between **Session** (since Bytebar started), **Today** and **Month** at the top.
 - The ring shows your top apps. Below it are your total download and upload and the live speed.
@@ -120,7 +123,11 @@ Notes for contributors:
 
 - Bytebar runs `nettop -P -L 0 -d -x -n -t external -s 2 -J bytes_in,bytes_out` on a
   pseudo-terminal (nettop buffers its output when writing to a pipe) and adds up the per-process
-  deltas. Code is in `Sources/Bytebar/`; the UI is in `Views.swift`.
+  deltas. A separate supervisor checks CPU every five seconds. Two consecutive readings at
+  or above 20% of one core stop tracking. Closing the app's control pipe (including on a crash)
+  makes the supervisor send SIGTERM, escalate to SIGKILL after 500 ms if needed, and reap its
+  child. A silent stream times out after 20 seconds. Unexpected exits and timeouts get one
+  retry after ten seconds within a five-minute window. Code is in `Sources/Bytebar/`; the UI is in `Views.swift`.
 - The Command Line Tools ship without SwiftUI's macro plugin, so `@State` does not compile; view
   state uses small `ObservableObject`s instead.
 - The app icon is drawn by `scripts/make-icon.swift`. Rerun `swift scripts/make-icon.swift` after
@@ -128,6 +135,15 @@ Notes for contributors:
 - Every push to `main` builds the app on GitHub Actions and publishes a release. The version is
   the major.minor in `VERSION` plus the commit count (`0.2.14` is the 14th commit).
   `./build.sh dist` builds the release files locally.
+
+## Checking the sampler
+
+Run `python3 scripts/sampler-tests/run.py` for controlled lifecycle tests with a substitute
+child. Run `python3 scripts/verify-live.py` with the guarded build running in Applications
+for a two-minute CPU check. Keep the menu closed and the Mac idle. The live check requires
+the same three PIDs throughout, requests a normal quit, checks all three PIDs disappear,
+and reopens Bytebar. This restarts the Session counter. The idle target is under 1% of
+one core combined. The check leaves unrelated nettop processes alone.
 
 ## License
 

@@ -2,6 +2,15 @@ import AppKit
 import SwiftUI
 
 @main
+enum EntryPoint {
+    @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == SamplerGuard.mode {
+            exit(SamplerGuard.run())
+        }
+        BytebarApp.main()
+    }
+}
+
 struct BytebarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
@@ -27,15 +36,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = Store()
     let updater = Updater()
     private var sampler: Sampler?
-    private var saveTimer: Timer?
     private var termSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        let interval = 2
-        sampler = Sampler(interval: interval) { [store] deltas in
+        sampler = Sampler(onPause: { [store] reason in
+            Task { @MainActor in store.pause(reason) }
+        }) { [store] deltas in
             Task { @MainActor in
-                withAnimation(.smooth(duration: 0.8)) { store.add(deltas, interval: Double(interval)) }
+                store.add(deltas, interval: 2)
             }
         }
         sampler?.start()
@@ -46,9 +55,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         term.resume()
         termSource = term
         updater.start()
-        saveTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [store] _ in
-            Task { @MainActor in store.save() }
-        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

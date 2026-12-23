@@ -48,7 +48,19 @@ struct UsageView: View {
                 Logo()
                 Text("Bytebar").font(.system(size: 15, weight: .bold, design: .rounded))
                 Spacer()
-                LiveBadge(active: store.rate.total > 0)
+                if store.pausedReason == nil { LiveBadge(active: store.rate.total > 0) }
+                Button { NSApp.terminate(nil) } label: {
+                    Text("Quit Bytebar").font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .background(Capsule().fill(.white.opacity(0.18)))
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("q")
+            }
+            if let reason = store.pausedReason {
+                Text("Tracking paused. \(reason). Quit and reopen Bytebar to retry.")
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
 
             PeriodPicker(selection: store.period, ns: ns) { p in
@@ -91,14 +103,7 @@ struct UsageView: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.45))
                 Spacer()
-                Button { NSApp.terminate(nil) } label: {
-                    Text("Quit").font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(Capsule().fill(.white.opacity(0.08)))
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("q")
+
             }
         }
         .padding(16)
@@ -106,8 +111,14 @@ struct UsageView: View {
         .foregroundStyle(.white)
         .background(Backdrop())
         .environment(\.colorScheme, .dark)
-        .onAppear { withAnimation(.easeOut(duration: 0.9)) { grown.on = true } }
-        .onDisappear { grown.on = false }
+        .onAppear {
+            store.menuVisible = true
+            withAnimation(.easeOut(duration: 0.9)) { grown.on = true }
+        }
+        .onDisappear {
+            store.menuVisible = false
+            grown.on = false
+        }
     }
 
     private var caption: String {
@@ -123,15 +134,11 @@ struct UsageView: View {
 
 struct Backdrop: View {
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            ZStack {
-                LinearGradient(colors: [Theme.bgTop, Theme.bgBottom], startPoint: .top, endPoint: .bottom)
-                glow(Theme.up, 0.30, x: 120 + 35 * cos(t / 5), y: -260 + 30 * sin(t / 4))
-                glow(Theme.violet, 0.34, x: -130 + 30 * sin(t / 6), y: -60 + 45 * cos(t / 5))
-                glow(Theme.down, 0.20, x: 110 + 25 * sin(t / 7), y: 250 + 35 * cos(t / 6))
-            }
-            .drawingGroup()
+        ZStack {
+            LinearGradient(colors: [Theme.bgTop, Theme.bgBottom], startPoint: .top, endPoint: .bottom)
+            glow(Theme.up, 0.30, x: 120, y: -260)
+            glow(Theme.violet, 0.34, x: -130, y: -60)
+            glow(Theme.down, 0.20, x: 110, y: 250)
         }
     }
 
@@ -164,24 +171,16 @@ struct Logo: View {
 
 struct LiveBadge: View {
     let active: Bool
-    @StateObject private var pulse = Flag()
 
     var body: some View {
         let color = active ? Color(hex: 0x34D399) : .white.opacity(0.35)
         HStack(spacing: 6) {
-            ZStack {
-                Circle().fill(color.opacity(0.5)).frame(width: 7, height: 7)
-                    .scaleEffect(pulse.on && active ? 2.4 : 1).opacity(pulse.on && active ? 0 : 1)
-                Circle().fill(color).frame(width: 7, height: 7)
-            }
+            Circle().fill(color).frame(width: 7, height: 7)
             Text(active ? "LIVE" : "IDLE").font(.system(size: 10, weight: .bold)).tracking(1)
                 .foregroundStyle(color)
         }
         .padding(.horizontal, 9).padding(.vertical, 4)
         .background(Capsule().fill(color.opacity(0.12)))
-        .onAppear {
-            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { pulse.on = true }
-        }
     }
 }
 
