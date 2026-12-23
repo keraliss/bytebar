@@ -33,6 +33,7 @@ typealias AppEntry = (key: String, value: Usage)
 
 struct UsageView: View {
     @ObservedObject var store: Store
+    @ObservedObject var updater: Updater
     @Namespace private var ns
     /// Bars and the ring grow from zero each time the popover opens.
     @StateObject private var grown = Flag(true)
@@ -47,7 +48,19 @@ struct UsageView: View {
                 Logo()
                 Text("Bytebar").font(.system(size: 15, weight: .bold, design: .rounded))
                 Spacer()
-                LiveBadge(active: store.rate.total > 0)
+                if store.pausedReason == nil { LiveBadge(active: store.rate.total > 0) }
+                Button { NSApp.terminate(nil) } label: {
+                    Text("Quit Bytebar").font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .background(Capsule().fill(.white.opacity(0.18)))
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("q")
+            }
+            if let reason = store.pausedReason {
+                Text("Tracking paused. \(reason). Quit and reopen Bytebar to retry.")
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
 
             PeriodPicker(selection: store.period, ns: ns) { p in
@@ -82,20 +95,15 @@ struct UsageView: View {
                 }
             }
 
+            UpdateBar(updater: updater)
+
             HStack {
                 Label("Tracking since \(store.file.sessionStart.formatted(date: .omitted, time: .shortened))",
                       systemImage: "clock")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.45))
                 Spacer()
-                Button { NSApp.terminate(nil) } label: {
-                    Text("Quit").font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(Capsule().fill(.white.opacity(0.08)))
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("q")
+
             }
         }
         .padding(16)
@@ -103,8 +111,14 @@ struct UsageView: View {
         .foregroundStyle(.white)
         .background(Backdrop())
         .environment(\.colorScheme, .dark)
-        .onAppear { withAnimation(.easeOut(duration: 0.9)) { grown.on = true } }
-        .onDisappear { grown.on = false }
+        .onAppear {
+            store.menuVisible = true
+            withAnimation(.easeOut(duration: 0.9)) { grown.on = true }
+        }
+        .onDisappear {
+            store.menuVisible = false
+            grown.on = false
+        }
     }
 
     private var caption: String {
@@ -120,15 +134,11 @@ struct UsageView: View {
 
 struct Backdrop: View {
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            ZStack {
-                LinearGradient(colors: [Theme.bgTop, Theme.bgBottom], startPoint: .top, endPoint: .bottom)
-                glow(Theme.up, 0.30, x: 120 + 35 * cos(t / 5), y: -260 + 30 * sin(t / 4))
-                glow(Theme.violet, 0.34, x: -130 + 30 * sin(t / 6), y: -60 + 45 * cos(t / 5))
-                glow(Theme.down, 0.20, x: 110 + 25 * sin(t / 7), y: 250 + 35 * cos(t / 6))
-            }
-            .drawingGroup()
+        ZStack {
+            LinearGradient(colors: [Theme.bgTop, Theme.bgBottom], startPoint: .top, endPoint: .bottom)
+            glow(Theme.up, 0.30, x: 120, y: -260)
+            glow(Theme.violet, 0.34, x: -130, y: -60)
+            glow(Theme.down, 0.20, x: 110, y: 250)
         }
     }
 
@@ -161,24 +171,16 @@ struct Logo: View {
 
 struct LiveBadge: View {
     let active: Bool
-    @StateObject private var pulse = Flag()
 
     var body: some View {
         let color = active ? Color(hex: 0x34D399) : .white.opacity(0.35)
         HStack(spacing: 6) {
-            ZStack {
-                Circle().fill(color.opacity(0.5)).frame(width: 7, height: 7)
-                    .scaleEffect(pulse.on && active ? 2.4 : 1).opacity(pulse.on && active ? 0 : 1)
-                Circle().fill(color).frame(width: 7, height: 7)
-            }
+            Circle().fill(color).frame(width: 7, height: 7)
             Text(active ? "LIVE" : "IDLE").font(.system(size: 10, weight: .bold)).tracking(1)
                 .foregroundStyle(color)
         }
         .padding(.horizontal, 9).padding(.vertical, 4)
         .background(Capsule().fill(color.opacity(0.12)))
-        .onAppear {
-            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { pulse.on = true }
-        }
     }
 }
 
@@ -546,4 +548,58 @@ func splitBytes(_ b: UInt64) -> (String, String) {
     let s = formatBytes(b)
     guard let i = s.lastIndex(of: " ") else { return (s, "") }
     return (String(s[..<i]), String(s[s.index(after: i)...]))
+}
+
+// MARK: - Updates
+
+struct UpdateBar: View {
+    @ObservedObject var updater: Updater
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch updater.phase {
+            case .available(let rel):
+                Image(systemName: "arrow.down.circle.fill").foregroundStyle(Theme.down)
+                Text("Version \(rel.version) is available").font(.system(size: 11, weight: .semibold))
+                Spacer()
+                pill("Update") { Task { await updater.install(rel) } }
+            case .installing(let msg):
+                ProgressView().controlSize(.small)
+                Text(msg).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+                Spacer()
+            case .failed(let msg):
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(hex: 0xFBBF24))
+                Text(msg).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(2).help(msg)
+                Spacer()
+                pill("Releases") { NSWorkspace.shared.open(Updater.releasesPage) }
+            default:
+                Text("v\(updater.version)").font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.45))
+                Toggle("Auto-update", isOn: $updater.autoInstall)
+                    .toggleStyle(.checkbox).controlSize(.small)
+                    .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                Spacer()
+                if updater.phase == .checking {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    pill(updater.phase == .upToDate ? "Up to date" : "Check for updates") {
+                        Task { await updater.check(userInitiated: true) }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .animation(.easeOut(duration: 0.2), value: updater.phase)
+    }
+
+    private func pill(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 10.5, weight: .semibold))
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Capsule().fill(.white.opacity(0.08)))
+                .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+        }
+        .buttonStyle(.plain)
+    }
 }

@@ -23,13 +23,23 @@ enum Period: String, CaseIterable, Identifiable {
 
 @MainActor
 final class Store: ObservableObject {
-    @Published private(set) var file: StoreFile
+    private(set) var file: StoreFile
     /// Bytes per second over the last sample, for the live rate in the menu.
-    @Published private(set) var rate = Usage()
+    private(set) var rate = Usage()
+    @Published private(set) var pausedReason: String?
+    func pause(_ reason: String) {
+        rate = Usage()
+        pausedReason = reason
+    }
     @Published var period: Period = .today
     /// Combined bytes per second for the last 60 samples, oldest first, for the live graph.
-    @Published private(set) var history = [Double](repeating: 0, count: 60)
+    private(set) var history = [Double](repeating: 0, count: 60)
+    var menuVisible = false {
+        didSet { if menuVisible { objectWillChange.send() } }
+    }
+    private let destination: URL
     private var dirty = false
+    private var lastSave = ContinuousClock.now
 
     nonisolated static let url: URL = {
         let fm = FileManager.default
@@ -44,14 +54,15 @@ final class Store: ObservableObject {
         return dir.appendingPathComponent("usage.json")
     }()
 
-    nonisolated static func load() -> StoreFile {
+    nonisolated static func load(from url: URL = Store.url) -> StoreFile {
         guard let data = try? Data(contentsOf: url),
               let f = try? JSONDecoder.iso.decode(StoreFile.self, from: data) else { return StoreFile() }
         return f
     }
 
-    init() {
-        file = Store.load()
+    init(url: URL = Store.url) {
+        destination = url
+        file = Store.load(from: url)
         file.session = [:]
         file.sessionStart = Date()
         dirty = true
@@ -63,6 +74,8 @@ final class Store: ObservableObject {
     }
 
     func add(_ deltas: [Delta], interval: Double) {
+        // Publish once per visible sample, never once per counter mutation.
+        if menuVisible { objectWillChange.send() }
         let day = Store.dayKey()
         var sum = Usage()
         for d in deltas {
@@ -70,14 +83,16 @@ final class Store: ObservableObject {
             file.days[day, default: [:]][d.app, default: Usage()].tx += d.tx
             file.session[d.app, default: Usage()].rx += d.rx
             file.session[d.app, default: Usage()].tx += d.tx
-            if let p = d.appPath { file.appPaths[d.app] = p }
+            if let p = d.appPath, file.appPaths[d.app] != p { file.appPaths[d.app] = p }
             sum.rx += d.rx
             sum.tx += d.tx
         }
         rate = Usage(rx: UInt64(Double(sum.rx) / interval), tx: UInt64(Double(sum.tx) / interval))
         history.removeFirst()
         history.append(Double(rate.total))
-        dirty = true
+        if !deltas.isEmpty { dirty = true }
+        // Piggyback on samples instead of waking up for a separate timer.
+        if dirty && lastSave.duration(to: .now) >= .seconds(60) { save() }
     }
 
     func usage(_ period: Period) -> AppUsage {
@@ -102,7 +117,9 @@ final class Store: ObservableObject {
 
     func save() {
         guard dirty, let data = try? JSONEncoder.iso.encode(file) else { return }
-        try? data.write(to: Store.url, options: .atomic)
+        do { try data.write(to: destination, options: .atomic) }
+        catch { return }
+        lastSave = .now
         dirty = false
     }
 }
@@ -111,7 +128,6 @@ extension JSONEncoder {
     static let iso: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
-        e.outputFormatting = [.sortedKeys]
         return e
     }()
 }

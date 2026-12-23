@@ -2,6 +2,15 @@ import AppKit
 import SwiftUI
 
 @main
+enum EntryPoint {
+    @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == SamplerGuard.mode {
+            exit(SamplerGuard.run())
+        }
+        BytebarApp.main()
+    }
+}
+
 struct BytebarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
@@ -14,7 +23,7 @@ struct BytebarApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            UsageView(store: delegate.store)
+            UsageView(store: delegate.store, updater: delegate.updater)
         } label: {
             Image(systemName: "arrow.up.arrow.down.circle")
         }
@@ -25,16 +34,17 @@ struct BytebarApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = Store()
+    let updater = Updater()
     private var sampler: Sampler?
-    private var saveTimer: Timer?
     private var termSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        let interval = 2
-        sampler = Sampler(interval: interval) { [store] deltas in
+        sampler = Sampler(onPause: { [store] reason in
+            Task { @MainActor in store.pause(reason) }
+        }) { [store] deltas in
             Task { @MainActor in
-                withAnimation(.smooth(duration: 0.8)) { store.add(deltas, interval: Double(interval)) }
+                store.add(deltas, interval: 2)
             }
         }
         sampler?.start()
@@ -44,9 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         term.setEventHandler { NSApp.terminate(nil) }
         term.resume()
         termSource = term
-        saveTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [store] _ in
-            Task { @MainActor in store.save() }
-        }
+        updater.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
